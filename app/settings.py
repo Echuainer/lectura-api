@@ -20,7 +20,14 @@ class Settings:
     jwt_secret: str = field(default_factory=lambda: os.environ.get("JWT_SECRET", ""))
     jwt_issuer: str = field(default_factory=lambda: os.environ.get("JWT_ISSUER", "colegio-smart-api"))
     jwt_audience: str = field(default_factory=lambda: os.environ.get("JWT_AUDIENCE", "colegio-smart-app"))
+    # Ed25519 public key of login-colegio-smart (PEM or base64 DER). While the migration lasts, HS256 tokens signed
+    # with JWT_SECRET are accepted too (JWT_ACCEPT_HMAC=false turns them off).
+    jwt_public_key: str = field(default_factory=lambda: os.environ.get("JWT_PUBLIC_KEY", ""))
+    jwt_accept_hmac: bool = field(default_factory=lambda: _bool("JWT_ACCEPT_HMAC", True))
     auth_cookie_name: str = field(default_factory=lambda: os.environ.get("AUTH_COOKIE_NAME", "cs_session"))
+    # Shared Redis (same as api-colegio-smart): session cuts and logout revocations seen at once. Empty = DB only.
+    redis_url: str = field(default_factory=lambda: os.environ.get("REDIS_URL", ""))
+    redis_key_prefix: str = field(default_factory=lambda: os.environ.get("REDIS_KEY_PREFIX", "cs:prod:"))
     csrf_cookie_secure: bool = field(default_factory=lambda: _bool("CSRF_COOKIE_SECURE", True))
 
     # Emails (comma separated) allowed to edit the shared catalog texts; any other user gets a 403.

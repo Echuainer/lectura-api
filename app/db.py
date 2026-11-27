@@ -30,6 +30,7 @@ cs_users = Table(
     Column("id", Id, primary_key=True),
     Column("institution_id", BigInteger),
     Column("password_changed_at", DateTime(timezone=True)),
+    Column("sessions_valid_after", DateTime(timezone=True)),  # V091
 )
 cs_cycle_type_levels = Table(
     "cycles_types_levels", cs_metadata,

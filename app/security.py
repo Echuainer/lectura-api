@@ -1,12 +1,15 @@
 """Authentication with the api-colegio-smart session (same JWT, same cookie) and role checks.
 
-Mirrors api-colegio-smart: JwtService (HMAC-SHA, issuer and audience required), JwtAuthFilter (rejects tokens issued
-before the last password change) and RoleGuard (role per endpoint, data scoped to the token's institution).
+Mirrors api-colegio-smart: JwtService (Ed25519 from login-colegio-smart, or HMAC-SHA during the migration; issuer and
+audience required), JwtAuthFilter (rejects tokens issued before the last password change or session cut, and tokens
+revoked at logout) and RoleGuard (role per endpoint, data scoped to the token's institution).
 """
+import functools
 import logging
 import secrets
 import time
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 
 import jwt
 from fastapi import Depends, HTTPException, Request
@@ -47,23 +50,32 @@ class AuthContext:
         return self.platform_role == SUPER_ADMIN
 
 
+def _utc(value: datetime) -> datetime:
+    """TIMESTAMPTZ comes back aware from Postgres; a naive value (SQLite) is UTC, never the server's local time."""
+    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+
+
 class _StampCache:
-    """password_changed_at per user, 60 s like UserSecurityStampCache."""
+    """(password_changed_at in epoch seconds, sessions_valid_after in epoch millis) per user, 60 s like
+    UserSecurityStampCache. None if the user is gone; NEVER_CHANGED where the stamp was never set."""
 
     def __init__(self, ttl=60.0, size=10_000):
         self.ttl, self.size, self._data = ttl, size, {}
 
-    def get(self, user_id: int) -> int | None:
+    def get(self, user_id: int) -> tuple[int, int] | None:
         hit = self._data.get(user_id)
         if hit and time.monotonic() - hit[1] < self.ttl:
             return hit[0]
         with db.engine.connect() as conn:
-            row = conn.execute(select(db.cs_users.c.password_changed_at).where(db.cs_users.c.id == user_id)).first()
-        stamp = None if row is None else (int(row[0].timestamp()) if row[0] else NEVER_CHANGED)
+            row = conn.execute(select(db.cs_users.c.password_changed_at, db.cs_users.c.sessions_valid_after)
+                               .where(db.cs_users.c.id == user_id)).first()
+        stamps = None if row is None else (
+            int(_utc(row[0]).timestamp()) if row[0] else NEVER_CHANGED,
+            int(_utc(row[1]).timestamp() * 1000) if row[1] else NEVER_CHANGED)
         if len(self._data) >= self.size:
             self._data.clear()
-        self._data[user_id] = (stamp, time.monotonic())
-        return stamp
+        self._data[user_id] = (stamps, time.monotonic())
+        return stamps
 
     def clear(self):
         self._data.clear()
@@ -72,16 +84,89 @@ class _StampCache:
 stamp_cache = _StampCache()
 
 
+class _Revocations:
+    """Session cuts and logout revocations in the shared Redis (contract with api-colegio-smart, see
+    docs/plan-login-redis.md in app-colegio-smart): {prefix}auth:valid_after:{userId} = epoch millis and
+    {prefix}auth:revoked:{jti} = "1". Without REDIS_URL, or with Redis down, nothing is revoked here: the session cut
+    still arrives through the DB (stamp_cache); only the single-device logout is lost meanwhile."""
+
+    RETRY_AFTER = 30.0
+
+    def __init__(self):
+        self._client = None
+        self._retry_at = 0.0
+        self._warned_at = 0.0
+
+    def _redis(self):
+        if not settings.redis_url or time.monotonic() < self._retry_at:
+            return None
+        if self._client is None:
+            import redis
+            self._client = redis.Redis.from_url(settings.redis_url, socket_timeout=0.3, socket_connect_timeout=0.5,
+                                                decode_responses=True)
+        return self._client
+
+    def _failed(self, e: Exception):
+        self._retry_at = time.monotonic() + self.RETRY_AFTER
+        if time.monotonic() - self._warned_at >= 60:
+            self._warned_at = time.monotonic()
+            log.warning("[REDIS] Redis no disponible, se usa el respaldo | uso=revocacion motivo=%s", e)
+
+    def check(self, user_id: int, jti: str | None) -> tuple[int, bool]:
+        """(valid_after epoch millis or 0, whether the jti is revoked)."""
+        r = self._redis()
+        if r is None:
+            return 0, False
+        prefix = settings.redis_key_prefix
+        try:
+            pipe = r.pipeline(transaction=False)
+            pipe.get(f"{prefix}auth:valid_after:{user_id}")
+            pipe.exists(f"{prefix}auth:revoked:{jti}") if jti else pipe.exists(f"{prefix}auth:revoked:-")
+            valid_after, revoked = pipe.execute()
+            return (int(valid_after) if valid_after else 0), bool(revoked) and jti is not None
+        except Exception as e:  # noqa: BLE001 — any Redis failure falls back to the DB
+            self._failed(e)
+            return 0, False
+
+
+revocations = _Revocations()
+
+
 def _unauthorized(detail="No autorizado"):
     return HTTPException(status_code=401, detail=detail)
 
 
+_HMAC = ["HS256", "HS384", "HS512"]  # jjwt's signWith(key) picks the algorithm from the key length
+
+
+def _public_key():
+    return _load_public_key(settings.jwt_public_key.strip())
+
+
+@functools.lru_cache(maxsize=4)
+def _load_public_key(value: str):
+    if not value:
+        return None
+    if "BEGIN PUBLIC KEY" not in value:
+        value = "-----BEGIN PUBLIC KEY-----\n" + value + "\n-----END PUBLIC KEY-----\n"
+    from cryptography.hazmat.primitives.serialization import load_pem_public_key
+    return load_pem_public_key(value.encode())
+
+
 def decode_token(token: str) -> dict:
-    if len(settings.jwt_secret.encode()) < 32:
-        raise RuntimeError("JWT_SECRET must be at least 32 characters (same value as api-colegio-smart)")
+    """EdDSA: only login-colegio-smart's public key (no one else can issue). HS*: the shared secret, while the migration
+    lasts. Any other algorithm is rejected."""
     try:
-        # jjwt's signWith(key) picks the algorithm from the key length: HS512 for a 64+ byte secret
-        return jwt.decode(token, settings.jwt_secret.encode(), algorithms=["HS256", "HS384", "HS512"],
+        alg = jwt.get_unverified_header(token).get("alg")
+        if alg == "EdDSA" and _public_key() is not None:
+            key, algorithms = _public_key(), ["EdDSA"]
+        elif alg in _HMAC and settings.jwt_accept_hmac:
+            if len(settings.jwt_secret.encode()) < 32:
+                raise RuntimeError("JWT_SECRET must be at least 32 characters (same value as api-colegio-smart)")
+            key, algorithms = settings.jwt_secret.encode(), _HMAC
+        else:
+            raise jwt.InvalidAlgorithmError(f"signature algorithm not accepted: {alg}")
+        return jwt.decode(token, key, algorithms=algorithms,
                           issuer=settings.jwt_issuer, audience=settings.jwt_audience,
                           options={"require": ["exp", "iss", "aud"]})
     except jwt.PyJWTError as e:
@@ -93,16 +178,23 @@ def decode_token(token: str) -> dict:
 
 
 def _is_stale(claims: dict) -> bool:
+    """Like SessionRevocation.isRevoked: password changed, session cut (DB or Redis) or token revoked at logout."""
     user_id = claims.get("userId")
     if user_id is None:
         return False
-    db_stamp = stamp_cache.get(int(user_id))
-    if db_stamp is None:
+    stamps = stamp_cache.get(int(user_id))
+    if stamps is None:
         return True  # user deleted
-    if db_stamp == NEVER_CHANGED:
-        return False
-    token_stamp = claims.get("passwordChangedAt")
-    return token_stamp is None or int(token_stamp) < db_stamp
+    password_stamp, db_valid_after = stamps
+    if password_stamp != NEVER_CHANGED:
+        token_stamp = claims.get("passwordChangedAt")
+        if token_stamp is None or int(token_stamp) < password_stamp:
+            return True
+    issued_ms = int(claims.get("iat") or 0) * 1000
+    if issued_ms < db_valid_after:
+        return True
+    redis_valid_after, revoked = revocations.check(int(user_id), claims.get("jti"))
+    return issued_ms < redis_valid_after or revoked
 
 
 def current_user(request: Request) -> AuthContext:
