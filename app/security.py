@@ -25,6 +25,7 @@ NEVER_CHANGED = 0
 # Module key in api-colegio-smart (permissions / plan_type_permissions), embedded in the JWT at login
 PERMISSION = "lectura"
 
+SUPER_ADMIN = "SuperAdmin"
 log = logging.getLogger("lectura.auth")
 
 
@@ -38,6 +39,12 @@ class AuthContext:
     teacher_id: int | None = None
     platform_role: str | None = None
     permissions: dict = field(default_factory=dict)
+
+    @property
+    def is_superadmin(self) -> bool:
+        """Colegio Smart team (platformRole SuperAdmin). AdminColegio, or the pre-V090 "Admin" that always comes
+        with a school here, only manages its own school: no plan bypass, no internal tools."""
+        return self.platform_role == SUPER_ADMIN
 
 
 class _StampCache:
@@ -124,11 +131,11 @@ def current_user(request: Request) -> AuthContext:
 
 
 def require_role(*roles: int):
-    """Dependency: the user's plan includes the module (permission `lectura`, Admin bypasses it, as in the
+    """Dependency: the user's plan includes the module (permission `lectura`, SuperAdmin bypasses it, as in the
     platform) and they have one of the institution roles (RoleGuard.requireRole)."""
 
     def dependency(ctx: AuthContext = Depends(current_user)) -> AuthContext:
-        if ctx.platform_role != "Admin" and ctx.permissions.get(PERMISSION) is not True:
+        if not ctx.is_superadmin and ctx.permissions.get(PERMISSION) is not True:
             raise HTTPException(status_code=403, detail="Su plan no incluye Fluidez Lectora")
         if ctx.role_id not in roles:
             raise HTTPException(status_code=403, detail="No tiene permiso para esta acción")
@@ -142,8 +149,8 @@ directors = require_role(DIRECTIVO)
 
 
 def admins(ctx: AuthContext = Depends(current_user)) -> AuthContext:
-    """Dependency: platform Admin only (internal tools such as the prosody validation study)."""
-    if ctx.platform_role != "Admin":
+    """Dependency: SuperAdmin only (internal tools such as the prosody validation study)."""
+    if not ctx.is_superadmin:
         raise HTTPException(status_code=403, detail="No tiene permiso para esta acción")
     return ctx
 

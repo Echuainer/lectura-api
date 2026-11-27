@@ -117,7 +117,7 @@ def test_module_permission_is_required(engine, fake_storage):
     r = make_client(token(permissions={})).get("/api/lectura/courses")
     assert r.status_code == 403 and "plan" in r.json()["detail"]
     assert make_client(token(permissions={"lectura": False})).get("/api/lectura/courses").status_code == 403
-    assert make_client(token(permissions={}, platformRole="Admin")).get("/api/lectura/courses").status_code == 200
+    assert make_client(token(permissions={}, platformRole="SuperAdmin")).get("/api/lectura/courses").status_code == 200
 
 
 def test_writes_need_csrf_header(client):
@@ -428,7 +428,7 @@ def test_reports(client, fake_storage, engine_ok):
     # the validation study is internal: platform Admin only
     assert director.get("/api/lectura/reports/study").status_code == 403
     assert director.get("/api/lectura/reports/study/progress.md").status_code == 403
-    admin = make_client(token(user_id=12, role=security.DIRECTIVO, platformRole="Admin"))
+    admin = make_client(token(user_id=12, role=security.DIRECTIVO, platformRole="SuperAdmin"))
     study = admin.get("/api/lectura/reports/study").json()
     assert study["pairs"] == 3 and study["metrics"] is None
     md = admin.get("/api/lectura/reports/study/progress.md")
