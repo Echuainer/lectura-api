@@ -63,6 +63,7 @@ class FakeStorage:
 ROOT = Path(__file__).resolve().parent.parent
 # TEST_DATABASE_URL=postgresql+psycopg://... runs the suite on Postgres with the real migrations (wipes the schema)
 PG_URL = os.environ.get("TEST_DATABASE_URL")
+BD_MIGRATIONS = Path(os.environ.get("BD_REPO", ROOT.parent / "bd-colegio-smart")) / "lectura"
 
 
 def _create_schema(e):
@@ -74,6 +75,9 @@ def _create_schema(e):
         c.exec_driver_sql("DROP SCHEMA public CASCADE; CREATE SCHEMA public;")
         c.exec_driver_sql((ROOT / "tests" / "cs_stub.sql").read_text())
         for migration in sorted((ROOT / "migrations").glob("*.sql")):
+            c.exec_driver_sql(migration.read_text())
+        # Since 2026-11-27 new migrations live in bd-colegio-smart/lectura (V006__..., applied by Flyway)
+        for migration in sorted(BD_MIGRATIONS.glob("V*.sql"), key=lambda m: int(m.name[1:].split("__")[0])):
             c.exec_driver_sql(migration.read_text())
 
 

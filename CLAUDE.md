@@ -15,7 +15,7 @@ Todos los endpoints están documentados en [`docs/api-reference.md`](docs/api-re
 
 ## Base de datos
 
-- Misma base y mismo esquema que api-colegio-smart. Las tablas propias llevan el prefijo `reading_`. Sin auto-DDL: cada cambio va como un archivo nuevo en `migrations/NNN_descripcion.sql`, y `app/db.py` se actualiza a la par.
+- Misma base y mismo esquema que api-colegio-smart. Las tablas propias llevan el prefijo `reading_`. Sin auto-DDL: desde el 2026-11-27 cada cambio va como un archivo nuevo en el repo **bd-colegio-smart**, carpeta `lectura/` (`V<número>__descripcion.sql`; ver su README), que lo aplica con Flyway al hacer push. `migrations/` queda como historia y no se toca. `app/db.py` se actualiza a la par.
 - SQL siempre en inglés. Cada columna FK (`_id`) lleva su `CREATE INDEX idx_<tabla>_<columna>`.
 - Las tablas de Colegio Smart (`students`, `courses`, `cycles_types_levels`, `users`, `institutions`) son **solo lectura** aquí.
 
