@@ -67,7 +67,7 @@ def _trace_id(headers: list[tuple[bytes, bytes]]) -> str:
 class RequestLogMiddleware:
     """Pure ASGI (not BaseHTTPMiddleware) so the context variable reaches the endpoints and the worker threads
     they start. Logs one line per request with method, path,
-    route (template, when matched), status and duration."""
+    route (template, when matched), status, duration and database queries (dbQueries, dbMs)."""
 
     def __init__(self, app):
         self.app = app
@@ -102,5 +102,8 @@ class RequestLogMiddleware:
                 route = getattr(scope.get("route"), "path", None)
                 if route:
                     fields["route"] = route
+                # Database queries of the request (app/db_timing.py): many fast ones in a slow endpoint is an N+1
+                fields["dbQueries"] = ctx.get("dbQueries", 0)
+                fields["dbMs"] = round(ctx.get("dbMs", 0.0), 1)
                 self.log.log(logging.ERROR if code >= 500 else logging.INFO, "request", extra=fields)
             request_context.reset(token)

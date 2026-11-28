@@ -46,6 +46,8 @@ class Settings:
 
     # LOG_FORMAT=json: one JSON object per line (production); anything else: readable text for local development
     log_level: str = field(default_factory=lambda: os.environ.get("LOG_LEVEL", "INFO"))
+    # Queries slower than this are logged as "Consulta lenta" (app/db_timing.py)
+    db_slow_query_ms: float = field(default_factory=lambda: float(os.environ.get("DB_SLOW_QUERY_MS", "200")))
     log_json: bool = field(default_factory=lambda: os.environ.get("LOG_FORMAT", "text").strip().lower() == "json")
 
     # Run the analysis worker inside this process. Keep a single process: each one loads the models (~2 GB).

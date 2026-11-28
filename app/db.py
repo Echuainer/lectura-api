@@ -9,6 +9,7 @@ from sqlalchemy import (JSON, BigInteger, Column, DateTime, Float, ForeignKey, I
                         String, Table, Text, UniqueConstraint, create_engine, func)
 from sqlalchemy.dialects.postgresql import JSONB
 
+from app.db_timing import instrument
 from app.settings import settings
 
 Json = JSON().with_variant(JSONB(), "postgresql")
@@ -144,7 +145,9 @@ def make_engine(url: str | None = None):
         kwargs["connect_args"] = {"check_same_thread": False}
     else:  # Supabase pooler: no server-side prepared statements (api-colegio-smart uses prepareThreshold=0)
         kwargs["connect_args"] = {"prepare_threshold": None}
-    return create_engine(url, **kwargs)
+    engine = create_engine(url, **kwargs)
+    instrument(engine, settings.db_slow_query_ms)
+    return engine
 
 
 engine = make_engine()
