@@ -35,10 +35,10 @@ def engine_ok(monkeypatch):
     fake = types.SimpleNamespace(VERSION="v-test", evaluar=lambda path, detalle: {
         "version": "v-test", "puntajes": [3, 3, 2, 4], "medidas": {}, "calidad": {"snr_db": 20.0}})
     monkeypatch.setattr(worker, "_prosodia", lambda: fake)
-    monkeypatch.setattr("core.informes.informe_alumno", lambda datos, proveedor=None: f"Informe nivel {datos['nivel']}")
+    monkeypatch.setattr("core.informes.informe_alumno", lambda datos, proveedor=None, institucion_id=None: f"Informe nivel {datos['nivel']}")
     fake.summaries = []
     fake.providers = []
-    def course_report(curso, resumen, proveedor=None):
+    def course_report(curso, resumen, proveedor=None, institucion_id=None):
         fake.providers.append(proveedor)
         fake.summaries.append(resumen)
         return f"Síntesis {curso}: {resumen['n_evaluados']}"

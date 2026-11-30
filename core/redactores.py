@@ -9,6 +9,8 @@ from typing import Protocol
 import anthropic
 import httpx
 
+from core import pasarela
+
 log = logging.getLogger("lectura.ai")
 MODELOS_CLAUDE = {"alumno": "claude-haiku-5-5", "curso": "claude-sonnet-5-5"}
 MODELO_DEEPSEEK = "deepseek-flash"
@@ -58,17 +60,46 @@ class RedactorDeepSeek:
                          uso.get("prompt_tokens"), uso.get("completion_tokens"))
 
 
+class RedactorPasarela:
+    """Por la pasarela: usa el proveedor del colegio tal cual (también Kimi, que aquí no hay en directo)."""
+    MODELOS = {"claude": MODELOS_CLAUDE, "deepseek": {"alumno": MODELO_DEEPSEEK, "curso": MODELO_DEEPSEEK}}
+
+    def __init__(self, proveedor: str, institucion_id: int | None = None):
+        self.proveedor, self.institucion_id = proveedor, institucion_id
+
+    def completar(self, rol, sistema, contenido, max_tokens):
+        cuerpo = {"feature": f"lectura-{rol}", "process": "LECTURA", "provider": self.proveedor, "fallback": False,
+                  "system": sistema, "messages": [{"role": "user", "content": contenido}], "maxTokens": max_tokens}
+        modelo = self.MODELOS.get(self.proveedor, {}).get(rol)
+        if modelo:
+            cuerpo["model"] = modelo
+        if self.proveedor == "deepseek":
+            cuerpo["thinking"] = False  # piensa por defecto: más lento y caro para un texto
+        if self.institucion_id is not None:
+            cuerpo["institutionId"] = self.institucion_id
+        r = pasarela.chat(cuerpo)
+        uso = r.get("usage") or {}
+        return Resultado(r.get("content", ""), r.get("stopReason") == "max_tokens", r.get("model") or modelo or "",
+                         uso.get("inputTokens"), uso.get("outputTokens"))
+
+
 REDACTORES: dict[str, type] = {"claude": RedactorClaude, "deepseek": RedactorDeepSeek}
+PASARELA = {"claude", "deepseek", "kimi"}  # los que la pasarela sabe llamar
 
 
 ALIAS = {"anthropic": "claude"}  # the platform's IA_PROVIDER calls Claude "anthropic"
 
 
-def redactor(institucion: str | None = None) -> Redactor:
+def redactor(institucion: str | None = None, institucion_id: int | None = None) -> Redactor:
     """The school's IA_PROVIDER (set in the platform) wins; without it, LECTURA_AI_PROVIDER; without that, Claude.
-    A school value this service does not implement (the platform also knows "kimi") falls back to the default."""
+    Through the gateway (LECTURA_VIA_GATEWAY) the school's provider is always used, Kimi included. Calling directly,
+    a school value this service does not implement ("kimi") falls back to the default."""
     nombre = (institucion or "").strip().lower()
     nombre = ALIAS.get(nombre, nombre)
+    if pasarela.activa():
+        if nombre not in PASARELA:
+            nombre = ALIAS.get(os.environ.get("LECTURA_AI_PROVIDER", "claude").strip().lower(), "claude")
+        return RedactorPasarela(nombre if nombre in PASARELA else "claude", institucion_id)
     if nombre not in REDACTORES:
         if nombre:
             log.warning("IA_PROVIDER de la institución no soportado aquí: %r", nombre)

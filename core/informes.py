@@ -76,9 +76,10 @@ def construir_datos_alumno(nivel, metricas: dict, categoria, expresion, detalle:
     return datos
 
 
-def _generar(rol: str, sistema: str, datos: dict, max_tokens: int, op: str = "report", proveedor: str | None = None) -> str:
+def _generar(rol: str, sistema: str, datos: dict, max_tokens: int, op: str = "report", proveedor: str | None = None,
+             institucion_id: int | None = None) -> str:
     contenido = "Datos (JSON):\n" + json.dumps(datos, ensure_ascii=False)
-    redactor_ = redactor(proveedor)
+    redactor_ = redactor(proveedor, institucion_id=institucion_id)
     for intento in range(2):
         started = time.perf_counter()
         try:
@@ -98,12 +99,13 @@ def _generar(rol: str, sistema: str, datos: dict, max_tokens: int, op: str = "re
     return r.texto + "\n\n_(El informe quedó cortado por largo; vuelva a generarlo.)_"
 
 
-def informe_alumno(datos: dict, proveedor: str | None = None) -> str:
-    return _generar("alumno", SISTEMA_ALUMNO, datos, 8000, "student_report", proveedor)
+def informe_alumno(datos: dict, proveedor: str | None = None, institucion_id: int | None = None) -> str:
+    return _generar("alumno", SISTEMA_ALUMNO, datos, 8000, "student_report", proveedor, institucion_id)
 
 
-def informe_curso(curso: str, resumen: dict, proveedor: str | None = None) -> str:
-    return _generar("curso", SISTEMA_CURSO, {"curso": curso, "resumen": resumen}, 8000, "course_synthesis", proveedor)
+def informe_curso(curso: str, resumen: dict, proveedor: str | None = None, institucion_id: int | None = None) -> str:
+    return _generar("curso", SISTEMA_CURSO, {"curso": curso, "resumen": resumen}, 8000, "course_synthesis", proveedor,
+                    institucion_id)
 
 
 # --- Informe estándar (sin IA) ------------------------------------------------------------------

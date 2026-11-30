@@ -17,7 +17,7 @@ class Falso:
 
 
 def _usar(monkeypatch, falso):
-    monkeypatch.setattr(informes, "redactor", lambda proveedor=None: falso)
+    monkeypatch.setattr(informes, "redactor", lambda proveedor=None, **kw: falso)
 
 
 def test_informe_cortado_se_reintenta_con_mas_margen(monkeypatch):
@@ -122,3 +122,31 @@ def test_estrategia_nivel_segun_tasa():
     e = informes.ESTRATEGIAS["sustituciones"]
     assert [e.nivel(t) for t in (2, 3, 8)] == [0, 1, 2]
     assert e.plan(4).endswith("(2 veces por semana, 10 minutos).") and e.plan(9).endswith("(diaria, 10 minutos).")
+
+
+def test_por_la_pasarela_usa_el_proveedor_del_colegio_incluido_kimi(monkeypatch):
+    monkeypatch.setenv("LECTURA_VIA_GATEWAY", "1")
+    monkeypatch.setenv("IA_SERVICE_TOKEN", "t")
+    visto = []
+    monkeypatch.setattr(redactores.pasarela, "chat", lambda cuerpo: visto.append(cuerpo) or {
+        "content": "informe", "stopReason": "end_turn", "model": "kimi-k2.5", "usage": {"inputTokens": 9, "outputTokens": 4}})
+
+    r = redactores.redactor("Kimi", institucion_id=21)
+    assert isinstance(r, redactores.RedactorPasarela)
+    assert r.completar("alumno", "s", "datos", 500) == Resultado("informe", False, "kimi-k2.5", 9, 4)
+    assert visto[0]["provider"] == "kimi" and visto[0]["institutionId"] == 21 and visto[0]["fallback"] is False
+    assert "model" not in visto[0]
+
+    redactores.redactor("deepseek").completar("curso", "s", "d", 800)
+    assert visto[1]["model"] == "deepseek-flash" and visto[1]["thinking"] is False
+    redactores.redactor("anthropic").completar("curso", "s", "d", 800)
+    assert visto[2]["provider"] == "claude" and visto[2]["model"] == "claude-sonnet-5-5"
+
+
+def test_sin_la_variable_o_sin_token_se_llama_directo(monkeypatch):
+    monkeypatch.setenv("IA_SERVICE_TOKEN", "t")
+    monkeypatch.delenv("LECTURA_VIA_GATEWAY", raising=False)
+    assert isinstance(redactores.redactor("deepseek"), redactores.RedactorDeepSeek)
+    monkeypatch.setenv("LECTURA_VIA_GATEWAY", "1")
+    monkeypatch.delenv("IA_SERVICE_TOKEN", raising=False)
+    assert isinstance(redactores.redactor("deepseek"), redactores.RedactorDeepSeek)
