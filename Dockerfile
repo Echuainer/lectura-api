@@ -7,7 +7,15 @@ WORKDIR /app
 # torch CPU wheel (~200 MB instead of ~2 GB with CUDA)
 RUN pip install torch --index-url https://download.pytorch.org/whl/cpu
 COPY requirements.txt requirements-api.txt ./
-RUN pip install -r requirements.txt
+# praat-parselmouth ships no aarch64 wheel: on arm64 compile it and drop the toolchain in the same layer.
+# The pip cache mount keeps the compiled wheel across builds, so a requirements.txt change doesn't rebuild it.
+ARG TARGETARCH
+RUN --mount=type=cache,target=/root/.cache/pip \
+    if [ "$TARGETARCH" = "arm64" ]; then \
+      apt-get update && apt-get install -y --no-install-recommends build-essential cmake ninja-build; fi \
+ && env -u PIP_NO_CACHE_DIR pip install -r requirements.txt \
+ && if [ "$TARGETARCH" = "arm64" ]; then \
+      apt-get purge -y --auto-remove build-essential cmake ninja-build && rm -rf /var/lib/apt/lists/*; fi
 
 COPY core ./core
 COPY config ./config
@@ -19,6 +27,11 @@ ENV HF_HUB_OFFLINE=1
 
 COPY app ./app
 COPY migrations ./migrations
+
+# Run without root. /models stays root-owned and read-only (offline at runtime; a chown would duplicate ~2 GB);
+# temp audio goes to /tmp and the home dir is there for libraries that cache under ~
+RUN useradd --system --create-home --uid 10001 app
+USER app
 
 EXPOSE 8000
 # bash /dev/tcp instead of python -c: avoids starting an interpreter every 30 s
