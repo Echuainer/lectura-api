@@ -422,6 +422,9 @@ def test_reports(client, fake_storage, engine_ok):
     assert inst["kpis"]["evaluated"] == 2 and inst["kpis"]["enrolled"] == 3
     assert inst["evolution"]["periods"] == ["2026-04", "2026-10"]
     assert [c["courseName"] for c in inst["courses"]] == ["5° Básico A"]
+    course = director.get("/api/lectura/reports/courses/100").json()
+    assert "rasinski" in inst["courses"][0]
+    assert inst["courses"][0]["rasinski"] == course["rasinski"]
     assert any(a["titulo"] == "Pendientes" for a in inst["alerts"])
     assert director.get("/api/lectura/reports/institution/export").status_code == 200
 
