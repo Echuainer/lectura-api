@@ -265,6 +265,7 @@ def institution_report(conn, institution_id: int, period: str | None) -> dict:
         marco = MARCOS[marco_key]
         courses.append({"courseName": curso, "level": nivel, "framework": marco_key,
                         "distribution": reportes.distribucion(g, marco, nivel),
+                        "rasinski": reportes.resumen_rasinski(g),
                         "averageWcpm": round(float(g["pcpm_efectivo"].mean())),
                         "pctSpeedAdequate": reportes.pct_adecuado(g["rango_velocidad"]),
                         "pctFluencyAdequate": reportes.pct_adecuado(g["rango_fluidez"]),
